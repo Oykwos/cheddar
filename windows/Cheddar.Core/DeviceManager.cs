@@ -48,6 +48,8 @@ public sealed class DetectedMouse
         if (r.Charging == true) line += " · charging";
         var product = Info?.Product;
         if (r.DeviceName is not null && !string.IsNullOrEmpty(product) && product != shown) line += $" · receiver: {product}";
+        if (r.Components is { Count: > 1 } components)
+            line += " · " + string.Join(" · ", components.Select(c => $"{c.Name}: {c.Percent}%{(c.Charging == true ? " ⚡" : "")}"));
         return line;
     }
 }
@@ -172,6 +174,7 @@ public sealed class DeviceManager
             {
                 state.Percent = reading.Percent;
                 state.Charging = reading.Charging;
+                state.Components = reading.Components ?? [];
                 state.ModelName = reading.DeviceName ?? state.ModelName;
                 state.Verified = reading.Verified;
                 state.Updated = DateTime.Now;

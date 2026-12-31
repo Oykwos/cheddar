@@ -246,21 +246,15 @@ internal sealed class SplashForm : Form
         // Thin border (Windows 10 has no DWM border for borderless windows).
         using (var border = new Pen(_theme.CardBorder))
             g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
-
-        // 1. Slight scale-up of the whole content during the fade-in.
         var scale = 0.96f + 0.04f * EaseOutCubic(t / FadeInMs);
         var state = g.Save();
         g.TranslateTransform(Width / 2f, Height / 2f);
         g.ScaleTransform(scale, scale);
         g.TranslateTransform(-Width / 2f, -Height / 2f);
-
-        // 2. Icon: cheese fills from the bottom (easeOutCubic), then the holes pop one after another.
         var iconSize = this.Sf(112);
         var icon = new RectangleF((Width - iconSize) / 2, this.Sf(28), iconSize, iconSize);
         var fill = EaseOutCubic((t - 150) / 750f);
         CheddarArt.Draw(g, icon, fill, i => EaseOutBack((t - 520 - i * 90) / 220f));
-
-        // 3. Name and tagline: fade + slide-up 8 px.
         var nameP = EaseOutCubic((t - 650) / 400f);
         var tagP = EaseOutCubic((t - 800) / 400f);
         using (var nameFont = Theme.Semibold(20f))
@@ -268,8 +262,6 @@ internal sealed class SplashForm : Form
         using (var tagFont = Theme.Ui(10f))
             DrawCentered(g, _tagline, tagFont, _theme.Muted, icon.Bottom + this.Sf(46) + this.Sf(8) * (1 - tagP), tagP);
         g.Restore(state);
-
-        // 4. Indeterminate bar while the first reading is still running.
         if (!_ready() && _clock.ElapsedMilliseconds > 700 && _fadeOutStart < 0)
         {
             var barWidth = this.Sf(120);

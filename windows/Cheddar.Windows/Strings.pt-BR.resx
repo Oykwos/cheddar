@@ -17,6 +17,9 @@
   <data name="Experimental" xml:space="preserve"><value>Experimental</value></data>
   <data name="Verified" xml:space="preserve"><value>Verificado</value></data>
   <data name="Last reading: {0}" xml:space="preserve"><value>Última leitura: {0}</value></data>
+  <data name="Battery levels — Cheddar" xml:space="preserve"><value>Níveis da bateria — Cheddar</value></data>
+  <data name="Connect a supported mouse or keyboard to see its battery." xml:space="preserve"><value>Conecte um mouse ou teclado compatível para ver a bateria.</value></data>
+  <data name="Pop out" xml:space="preserve"><value>Abrir em janela</value></data>
   <data name="Refresh now" xml:space="preserve"><value>Atualizar agora</value></data>
   <data name="Measure DPI…" xml:space="preserve"><value>Medir DPI…</value></data>
   <data name="Measure polling rate…" xml:space="preserve"><value>Medir polling rate…</value></data>

@@ -2,6 +2,7 @@ using Cheddar.Core;
 using Cheddar.Core.Updates;
 using Cheddar.Windows.Taskbar;
 using Microsoft.Win32;
+using System.Runtime.InteropServices;
 
 namespace Cheddar.Windows.UI;
 
@@ -9,8 +10,18 @@ namespace Cheddar.Windows.UI;
 /// Cheddar's main window: a sidebar with Devices, Tools, Mouse configuration, Preferences and About.
 /// Closing it keeps Cheddar in the tray (or exits, per Preferences). Follows the Windows light/dark theme.
 /// </summary>
-internal sealed class MainForm : Form
-{
+internal sealed class MainForm : Form {
+    private const int WM_SETREDRAW = 0x000B;
+    private const int WM_DPICHANGED = 0x02E0;
+    private const uint RDW_INVALIDATE = 0x0001;
+    private const uint RDW_ALLCHILDREN = 0x0080;
+    private const uint RDW_UPDATENOW = 0x0100;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool RedrawWindow(IntPtr hWnd, IntPtr updateRect, IntPtr updateRegion, uint flags);
     public enum Section { Devices, Tools, Configuration, Preferences, About }
 
     public const string IssueNewMouseUrl = TrayApp.RepositoryUrl + "/issues/new?template=new_device.yml";
@@ -25,26 +36,28 @@ internal sealed class MainForm : Form
     private readonly Panel _content = new() { Dock = DockStyle.Fill, AutoScroll = true };
     private readonly Dictionary<Section, NavButton> _nav = [];
     private readonly Dictionary<string, DeviceCard> _cards = [];
+    private BatteryPopupForm? _batteryPopup;
     private Stack? _page;
     private Section _section = Section.Devices;
     private SettingRow? _updateRow;
     private bool _allowClose;
     private bool _boundsReady;
+    private bool _savedBoundsRestored;
+    private bool _initialDpiLayoutApplied;
+    private bool _dpiLayoutPending;
+    private int _logoClicks;
 
-    public MainForm(TrayApp app)
-    {
+    public MainForm(TrayApp app) {
         _app = app;
         Text = "Cheddar";
         AutoScaleMode = AutoScaleMode.None;
         Font = Theme.Ui(9.5f);
         KeyPreview = true;
-        try
-        {
+        try {
             using var stream = typeof(MainForm).Assembly.GetManifestResourceStream("Cheddar.ico");
             if (stream is not null) Icon = new Icon(stream);
         }
-        catch
-        {
+        catch {
             // No embedded icon: the default one is used.
         }
         MinimumSize = new Size(this.S(760), this.S(520));
@@ -61,44 +74,99 @@ internal sealed class MainForm : Form
 
     // ---- Window ----
 
-    protected override void OnHandleCreated(EventArgs e)
-    {
+    protected override void OnHandleCreated(EventArgs e) {
         base.OnHandleCreated(e);
         Dwm.Apply(Handle, _theme.Dark);
         Shell.AllowShellMessage(Handle, TaskbarButton.ButtonCreatedMessage);
-    }
-
-    protected override void WndProc(ref Message m)
-    {
-        base.WndProc(ref m);
-        // Explorer created (or re-created) this window's taskbar button: show the battery on it.
-        if (m.Msg == TaskbarButton.ButtonCreatedMessage && TaskbarButton.ButtonCreatedMessage != 0) _app.ApplyTaskbarButton();
-    }
-
-    protected override void OnShown(EventArgs e)
-    {
-        base.OnShown(e);
-        // Backup for TaskbarButtonCreated (it can arrive before the window is fully set up).
-        BeginInvoke(_app.ApplyTaskbarButton);
-    }
-
-    protected override void OnDpiChanged(DpiChangedEventArgs e)
-    {
-        base.OnDpiChanged(e);
+        if (!_initialDpiLayoutApplied) {
+            _initialDpiLayoutApplied = true;
+            MinimumSize = new Size(this.S(760), this.S(520));
+            if (!_savedBoundsRestored) Size = new Size(this.S(1000), this.S(680));
+        }
         BeginInvoke(ApplyTheme);
     }
 
-    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
-    {
+    protected override void WndProc(ref Message m) {
+        var dpiChanging = m.Msg == WM_DPICHANGED;
+        if (dpiChanging)
+            SetRedrawRecursive(this, false);
+
+        base.WndProc(ref m);
+
+        if (dpiChanging && IsHandleCreated && !IsDisposed && !_dpiLayoutPending) {
+            _dpiLayoutPending = true;
+            try {
+                BeginInvoke((Action)(() => {
+                    _dpiLayoutPending = false;
+                    try {
+                        ApplyDpiLayout();
+                    }
+                    finally {
+                        SetRedrawRecursive(this, true);
+                        if (IsHandleCreated)
+                            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero,
+                                RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                    }
+                }));
+            }
+            catch (InvalidOperationException) {
+                _dpiLayoutPending = false;
+                SetRedrawRecursive(this, true);
+            }
+        }
+
+        // Explorer created (or re-created) this window's taskbar button: show the battery on it.
+        if (m.Msg == TaskbarButton.ButtonCreatedMessage && TaskbarButton.ButtonCreatedMessage != 0)
+            _app.ApplyTaskbarButton(true);
+    }
+
+    protected override void OnShown(EventArgs e) {
+        base.OnShown(e);
+        BeginInvoke((Action)(() => _app.ApplyTaskbarButton(true)));
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e) {
+        base.OnDpiChanged(e);
+        MinimumSize = new Size(this.S(760), this.S(520));
+    }
+
+    private static void SetRedrawRecursive(Control control, bool enabled) {
+        if (control.IsHandleCreated)
+            SendMessage(control.Handle, WM_SETREDRAW, enabled ? new IntPtr(1) : IntPtr.Zero, IntPtr.Zero);
+
+        foreach (Control child in control.Controls)
+            SetRedrawRecursive(child, enabled);
+    }
+
+    private void ApplyDpiLayout() {
+        if (IsDisposed || Disposing || !IsHandleCreated) return;
+        SetRedrawRecursive(this, false);
+        SuspendLayout();
+        _sidebar.SuspendLayout();
+        _content.SuspendLayout();
+        try {
+            MinimumSize = new Size(this.S(760), this.S(520));
+            BuildSidebar();
+            ShowSection(_section);
+            FitPage();
+            SetRedrawRecursive(this, false);
+        }
+        finally {
+            _sidebar.ResumeLayout(true);
+            _content.ResumeLayout(true);
+            ResumeLayout(true);
+        }
+    }
+
+    private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e) {
         if (e.Category is not (UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle)) return;
         var theme = Theme.Current();
         if (theme == _theme || IsDisposed) return;
         BeginInvoke(ApplyTheme);
     }
 
-    /// <summary>Rebuilds the whole window with the current theme (light/dark change, DPI change).</summary>
-    private void ApplyTheme()
-    {
+    /// <summary>Rebuilds the whole window when the system light/dark theme changes.</summary>
+    private void ApplyTheme() {
         if (IsDisposed) return;
         _theme = Theme.Current();
         BackColor = _theme.Background;
@@ -107,13 +175,12 @@ internal sealed class MainForm : Form
         if (IsHandleCreated) Dwm.Apply(Handle, _theme.Dark);
         BuildSidebar();
         ShowSection(_section);
+        _batteryPopup?.ApplyTheme(_theme);
     }
 
-    protected override void OnFormClosing(FormClosingEventArgs e)
-    {
+    protected override void OnFormClosing(FormClosingEventArgs e) {
         SaveBounds();
-        if (!_allowClose && e.CloseReason == CloseReason.UserClosing)
-        {
+        if (!_allowClose && e.CloseReason == CloseReason.UserClosing) {
             e.Cancel = true;
             if (_app.Settings.CloseToTaskbar) WindowState = FormWindowState.Minimized;
             else if (_app.Settings.CloseToTray) _app.HideMainWindow();
@@ -124,32 +191,28 @@ internal sealed class MainForm : Form
     }
 
     /// <summary>Closes the window for real (Cheddar is exiting).</summary>
-    public void CloseForExit()
-    {
+    public void CloseForExit() {
         _allowClose = true;
+        _batteryPopup?.Close();
         Close();
     }
 
-    protected override void Dispose(bool disposing)
-    {
+    protected override void Dispose(bool disposing) {
         if (disposing) SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         base.Dispose(disposing);
     }
 
-    protected override void OnResizeEnd(EventArgs e)
-    {
+    protected override void OnResizeEnd(EventArgs e) {
         base.OnResizeEnd(e);
         SaveBounds();
     }
 
-    protected override void OnSizeChanged(EventArgs e)
-    {
+    protected override void OnSizeChanged(EventArgs e) {
         base.OnSizeChanged(e);
         if (WindowState == FormWindowState.Maximized) SaveBounds();
     }
 
-    private void SaveBounds()
-    {
+    private void SaveBounds() {
         if (!_boundsReady || WindowState == FormWindowState.Minimized) return;
         var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
         _app.Settings.WindowBounds = $"{b.X},{b.Y},{b.Width},{b.Height}";
@@ -157,21 +220,18 @@ internal sealed class MainForm : Form
         _app.Settings.Save();
     }
 
-    private void RestoreBounds_()
-    {
+    private void RestoreBounds_() {
         var parts = _app.Settings.WindowBounds.Split(',');
-        if (parts.Length == 4 && parts.All(p => int.TryParse(p, out _)))
-        {
+        if (parts.Length == 4 && parts.All(p => int.TryParse(p, out _))) {
             var r = new Rectangle(int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), int.Parse(parts[3]));
-            var visible = Screen.AllScreens.Any(s =>
-            {
+            var visible = Screen.AllScreens.Any(s => {
                 var overlap = Rectangle.Intersect(s.WorkingArea, r);
                 return overlap.Width >= this.S(200) && overlap.Height >= this.S(120);
             });
-            if (visible && r.Width >= MinimumSize.Width && r.Height >= MinimumSize.Height)
-            {
+            if (visible && r.Width >= MinimumSize.Width && r.Height >= MinimumSize.Height) {
                 StartPosition = FormStartPosition.Manual;
                 Bounds = r;
+                _savedBoundsRestored = true;
                 if (_app.Settings.WindowMaximized) WindowState = FormWindowState.Maximized;
                 return;
             }
@@ -180,10 +240,8 @@ internal sealed class MainForm : Form
         Size = new Size(this.S(1000), this.S(680));
     }
 
-    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
-    {
-        if (keyData == Keys.F5)
-        {
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
+        if (keyData == Keys.F5) {
             _app.RefreshNow();
             return true;
         }
@@ -192,8 +250,7 @@ internal sealed class MainForm : Form
 
     // ---- Sidebar ----
 
-    private void BuildSidebar()
-    {
+    private void BuildSidebar() {
         _sidebar.SuspendLayout();
         foreach (Control c in _sidebar.Controls.Cast<Control>().ToList()) c.Dispose();
         _sidebar.Controls.Clear();
@@ -201,15 +258,21 @@ internal sealed class MainForm : Form
         _sidebar.Width = this.S(248);
         _sidebar.BackColor = _theme.Sidebar;
 
-        var logo = new PictureBox
-        {
+        var logo = new PictureBox {
             Image = CheddarArt.Render(this.S(36)),
             SizeMode = PictureBoxSizeMode.CenterImage,
             BackColor = _theme.Sidebar,
             Bounds = new Rectangle(this.S(18), this.S(20), this.S(36), this.S(36)),
         };
-        var name = new Label
-        {
+        logo.Click += (_, _) => {
+            _logoClicks++;
+            if (_logoClicks == 1)
+            {
+                _logoClicks = 0;
+                ShowEasterEgg();
+            }
+        };
+        var name = new Label {
             Text = "Cheddar",
             Font = Theme.Semibold(14f),
             ForeColor = _theme.Text,
@@ -217,8 +280,7 @@ internal sealed class MainForm : Form
             AutoSize = true,
             Location = new Point(this.S(62), this.S(18)),
         };
-        var beta = new Label
-        {
+        var beta = new Label {
             Text = L.T("for Windows · beta"),
             Font = Theme.Ui(8.5f),
             ForeColor = _theme.Muted,
@@ -229,28 +291,24 @@ internal sealed class MainForm : Form
         _sidebar.Controls.AddRange([logo, name, beta]);
 
         var y = this.S(84);
-        foreach (var (section, glyph, text) in new[]
-                 {
+        foreach (var (section, glyph, text) in new[] {
                      (Section.Devices, Theme.GlyphMouse, L.T("Devices")),
                      (Section.Tools, Theme.GlyphTools, L.T("Tools")),
-                     (Section.Configuration, Theme.GlyphSliders, L.T("Mouse configuration")),
+                     (Section.Configuration, Theme.GlyphSliders, L.T("Configuration")),
                      (Section.Preferences, Theme.GlyphSettings, L.T("Preferences")),
                      (Section.About, Theme.GlyphInfo, L.T("About")),
-                 })
-        {
-            var button = new NavButton(_theme, glyph, text)
-            {
-                Bounds = new Rectangle(this.S(8), y, this.S(232), this.S(40)),
+                 }) {
+            var button = new NavButton(_theme, glyph, text) {
+                Bounds = new Rectangle(this.S(8), y, this.S(232), this.S(44)),
                 Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right,
             };
             button.Click += (_, _) => ShowSection(section);
             _sidebar.Controls.Add(button);
             _nav[section] = button;
-            y += this.S(42);
+            y += this.S(48);
         }
 
-        var version = new Label
-        {
+        var version = new Label {
             Text = $"v{UpdateChecker.CurrentVersion}",
             Font = Theme.Ui(8.5f),
             ForeColor = _theme.Muted,
@@ -263,12 +321,90 @@ internal sealed class MainForm : Form
         _sidebar.ResumeLayout();
     }
 
+    private void ShowEasterEgg() {
+        using var dialog = new Form {
+            Text = "Cheddar",
+            FormBorderStyle = FormBorderStyle.None,
+            StartPosition = FormStartPosition.CenterParent,
+            ShowInTaskbar = false,
+            BackColor = _theme.Background,
+            Size = new Size(this.S(390), this.S(190)),
+            Padding = new Padding(this.S(2)),
+            MinimizeBox = false,
+            MaximizeBox = false,
+        };
+        var header = new Panel { Dock = DockStyle.Top, Height = this.S(42), BackColor = _theme.Sidebar };
+        var heading = new Label {
+            Text = "A quick tactical timeout",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(this.S(14), 0, 0, 0),
+            Font = Theme.Semibold(10.5f),
+            ForeColor = _theme.Text,
+            BackColor = _theme.Sidebar,
+        };
+        var close = new Button {
+            Text = "×",
+            Dock = DockStyle.Right,
+            Width = this.S(42),
+            FlatStyle = FlatStyle.Flat,
+            Font = Theme.Ui(16f),
+            ForeColor = _theme.Text,
+            BackColor = _theme.Sidebar,
+            TabStop = false,
+        };
+        close.FlatAppearance.BorderSize = 0;
+        close.FlatAppearance.MouseOverBackColor = _theme.Hover;
+        close.Click += (_, _) => dialog.Close();
+        header.Controls.Add(heading);
+        header.Controls.Add(close);
+        var message = new Label {
+            Text = "Why are you clicking me",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleCenter,
+            Font = Theme.Semibold(12f),
+            ForeColor = _theme.Text,
+            BackColor = _theme.Background,
+            Padding = new Padding(this.S(20)),
+        };
+        var footer = new Panel {
+            Dock = DockStyle.Bottom,
+            Height = this.S(54),
+            BackColor = _theme.Background,
+        };
+
+        var ok = new Button {
+            Text = "Press to Go Away",
+            Size = new Size(this.S(104), this.S(30)),
+            Location = new Point(
+                (dialog.ClientSize.Width - this.S(104)) / 2,
+                this.S(10)),
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.Accent,
+            ForeColor = Theme.AccentText,
+            Font = Theme.Semibold(9f),
+            Cursor = Cursors.Hand,
+        };
+
+        ok.FlatAppearance.BorderSize = 0;
+        ok.Click += (_, _) => dialog.Close();
+        footer.Controls.Add(ok);
+        dialog.Controls.Add(message);
+        dialog.Controls.Add(footer);
+        dialog.Controls.Add(header);
+        dialog.Paint += (_, e) => {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var pen = new Pen(Color.FromArgb(_theme.Dark ? 105 : 125, Theme.Accent), this.Sf(1.2f));
+            e.Graphics.DrawRectangle(pen, 1, 1, dialog.Width - 3, dialog.Height - 3);
+        };
+        dialog.ShowDialog(this);
+    }
+
     // ---- Pages ----
 
     public Section CurrentSection => _section;
 
-    public void ShowSection(Section section)
-    {
+    public void ShowSection(Section section) {
         _section = section;
         foreach (var (key, button) in _nav) button.Selected = key == section;
         _content.SuspendLayout();
@@ -277,8 +413,7 @@ internal sealed class MainForm : Form
         _updateRow = null;
         _content.AutoScrollPosition = Point.Empty;
         _page = new Stack { BackColor = _theme.Background, Gap = 14, Location = Point.Empty };
-        switch (section)
-        {
+        switch (section) {
             case Section.Devices: BuildDevices(_page); break;
             case Section.Tools: BuildTools(_page); break;
             case Section.Configuration: BuildConfiguration(_page); break;
@@ -291,22 +426,21 @@ internal sealed class MainForm : Form
         _content.ResumeLayout();
     }
 
-    private void FitPage()
-    {
+    private void FitPage() {
         if (_page is null) return;
         var width = _content.ClientSize.Width;
         var side = this.S(36);
         var right = Math.Max(side, width - side - this.S(860));
         _page.Padding = new Padding(side, this.S(28), right, this.S(36));
         _page.Width = width;
+        _page.Height = _page.HeightFor(width);
         _page.PerformLayout();
         _content.AutoScrollMinSize = new Size(0, _page.Height);
     }
 
     private SettingRow Header(string title, string? subtitle, Control? control = null) => new(_theme, title, subtitle, control, header: true);
 
-    private Card NewCard(params Control[] children)
-    {
+    private Card NewCard(params Control[] children) {
         var card = new Card(_theme);
         card.Controls.AddRange(children);
         return card;
@@ -317,10 +451,8 @@ internal sealed class MainForm : Form
     private TextBlock SectionTitle(string text) =>
         new(text, Theme.Semibold(11f), _theme.Text, _theme.Background) { Margin = Padding.Empty };
 
-    private Button MakeButton(string text, Action onClick, bool primary = false, Color? back = null)
-    {
-        var button = new Button
-        {
+    private Button MakeButton(string text, Action onClick, bool primary = false, Color? back = null) {
+        var button = new Button {
             Text = text,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -341,10 +473,8 @@ internal sealed class MainForm : Form
         return button;
     }
 
-    private LinkLabel MakeLink(string text, string url, Color back)
-    {
-        var link = new LinkLabel
-        {
+    private LinkLabel MakeLink(string text, string url, Color back) {
+        var link = new LinkLabel {
             Text = text,
             AutoSize = true,
             BackColor = back,
@@ -359,10 +489,8 @@ internal sealed class MainForm : Form
         return link;
     }
 
-    private ComboBox MakeCombo(IEnumerable<string> items, int selected, int width, Action<int> onChange)
-    {
-        var combo = new ComboBox
-        {
+    private ComboBox MakeCombo(IEnumerable<string> items, int selected, int width, Action<int> onChange) {
+        var combo = new ComboBox {
             DropDownStyle = ComboBoxStyle.DropDownList,
             FlatStyle = FlatStyle.Flat,
             BackColor = _theme.Input,
@@ -377,8 +505,7 @@ internal sealed class MainForm : Form
         return combo;
     }
 
-    private ToggleSwitch MakeToggle(bool value, Action<bool> onChange)
-    {
+    private ToggleSwitch MakeToggle(bool value, Action<bool> onChange) {
         var toggle = new ToggleSwitch(_theme, value);
         toggle.CheckedChanged += (_, _) => onChange(toggle.Checked);
         return toggle;
@@ -389,10 +516,8 @@ internal sealed class MainForm : Form
     /// <summary>Set by CHEDDAR_DEMO=1 (README screenshots in CI): sample mice instead of the real ones.</summary>
     private static readonly bool Demo = Environment.GetEnvironmentVariable("CHEDDAR_DEMO") == "1";
 
-    private IReadOnlyList<DeviceView> CurrentDevices()
-    {
-        if (Demo)
-        {
+    private IReadOnlyList<DeviceView> CurrentDevices() {
+        if (Demo) {
             var now = DateTime.Now;
             return
             [
@@ -402,28 +527,34 @@ internal sealed class MainForm : Form
             ];
         }
         var devices = _app.Devices;
-        return devices.Mice.Select(m =>
-        {
+        return devices.Mice.Select(m => {
             var s = devices.State(m.Id);
             return new DeviceView(m.Id, m.DisplayName(s), m.Brand, m.Identifier, m.EffectiveStatus(s), s?.Percent, s?.Charging, s?.Stale == true, s?.Updated,
-                m.Kind, m.HelpUrl);
+                m.Kind, m.HelpUrl, s?.Components);
         }).ToList();
     }
 
-    private void BuildDevices(Stack page)
-    {
+    private void BuildDevices(Stack page) {
+        var actions = new FlowLayoutPanel {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = _theme.Background,
+            Margin = Padding.Empty,
+        };
+        actions.Controls.Add(MakeButton(L.T("Pop out"), ShowBatteryPopup, primary: true));
+        actions.Controls.Add(MakeButton(L.T("Refresh now"), _app.RefreshNow, back: _theme.Card));
         page.Controls.Add(Header(L.T("Devices"), L.T("Battery of your mice and keyboards. Cheddar reads it every {0}.", IntervalText(_app.Settings.RefreshSeconds)),
-            MakeButton(L.T("Refresh now"), _app.RefreshNow, back: _theme.Card)));
+            actions));
 
-        if (_app.AvailableUpdate is { } update)
-        {
+        if (_app.AvailableUpdate is { } update) {
             page.Controls.Add(NewCard(new SettingRow(_theme, L.T("🎉 Update available: v{0}", update.Version),
                 L.T("You have v{0}.", UpdateChecker.CurrentVersion),
                 MakeButton(L.T("See what's new"), () => _app.ShowUpdateWindow(update), primary: true))));
         }
 
-        if (_app.PinGuideVisible || Environment.GetEnvironmentVariable("CHEDDAR_DEMO_PIN_GUIDE") == "1")
-        {
+        if (_app.PinGuideVisible || Environment.GetEnvironmentVariable("CHEDDAR_DEMO_PIN_GUIDE") == "1") {
             var buttons = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, BackColor = _theme.Card };
             buttons.Controls.Add(MakeButton(L.T("Open taskbar settings"), Shell.OpenTaskbarSettings, primary: true));
             buttons.Controls.Add(MakeButton(L.T("Don't show again"), _app.DismissPinGuide, back: _theme.Card));
@@ -434,8 +565,7 @@ internal sealed class MainForm : Form
         }
 
         var mice = CurrentDevices();
-        if (mice.Count == 0)
-        {
+        if (mice.Count == 0) {
             var empty = NewCard(
                 new TextBlock(L.T("No supported device found"), Theme.Semibold(12f), _theme.Text, _theme.Card),
                 Muted(L.T("Connect your mouse or keyboard (or its receiver) and press Refresh. Cheddar only lists devices whose battery it knows how to read, and it only reads: it never changes them.")),
@@ -445,17 +575,14 @@ internal sealed class MainForm : Form
             return;
         }
         var groups = mice.GroupBy(m => m.Kind).OrderBy(g => g.Key).ToList();
-        foreach (var group in groups)
-        {
+        foreach (var group in groups) {
             if (groups.Count > 1)
-                page.Controls.Add(SectionTitle(group.Key switch
-                {
+                page.Controls.Add(SectionTitle(group.Key switch {
                     DeviceKind.Keyboard => L.T("Keyboards"),
                     DeviceKind.Other => L.T("Other devices"),
                     _ => L.T("Mice"),
                 }));
-            foreach (var view in group)
-            {
+            foreach (var view in group) {
                 var id = view.Id;
                 var card = new DeviceCard(_theme, view, () => _app.Settings.ThresholdFor(id));
                 _cards[view.Id] = card;
@@ -472,23 +599,35 @@ internal sealed class MainForm : Form
 
     /// <summary>New readings: updates the cards in place, or rebuilds the page if the list of mice changed.</summary>
     /// <param name="rebuild">Rebuild the Devices page (the pin guide banner appeared or was dismissed).</param>
-    public void RefreshDevices(bool rebuild = false)
-    {
+    public void RefreshDevices(bool rebuild = false) {
         if (IsDisposed) return;
+        var mice = CurrentDevices();
+        _batteryPopup?.UpdateDevices(mice);
         if (_section == Section.Configuration) { ShowSection(_section); return; }
         if (_section != Section.Devices) return;
         if (rebuild) { ShowSection(Section.Devices); return; }
-        var mice = CurrentDevices();
-        if (mice.Count != _cards.Count || mice.Any(m => !_cards.ContainsKey(m.Id)))
-        {
+        if (mice.Count != _cards.Count || mice.Any(m => !_cards.ContainsKey(m.Id))) {
             ShowSection(Section.Devices);
             return;
         }
         foreach (var view in mice) _cards[view.Id].View = view;
     }
 
-    public void RefreshUpdateState()
-    {
+    private void ShowBatteryPopup() {
+        if (_batteryPopup is null || _batteryPopup.IsDisposed) {
+            var popup = new BatteryPopupForm(_theme, id => _app.Settings.ThresholdFor(id));
+            popup.FormClosed += (_, _) => {
+                if (ReferenceEquals(_batteryPopup, popup)) _batteryPopup = null;
+            };
+            _batteryPopup = popup;
+        }
+        _batteryPopup.UpdateDevices(CurrentDevices());
+        _batteryPopup.Show();
+        if (_batteryPopup.WindowState == FormWindowState.Minimized) _batteryPopup.WindowState = FormWindowState.Normal;
+        _batteryPopup.Activate();
+    }
+
+    public void RefreshUpdateState() {
         if (IsDisposed) return;
         if (_section == Section.Devices) ShowSection(Section.Devices);
         _updateRow?.SetDescription(LastCheckedText());
@@ -498,8 +637,7 @@ internal sealed class MainForm : Form
 
     // ---- Tools ----
 
-    private void BuildTools(Stack page)
-    {
+    private void BuildTools(Stack page) {
         page.Controls.Add(Header(L.T("Tools"), L.T("Measure what your mouse is really doing. They only measure: they don't change anything on the mouse.")));
         page.Controls.Add(NewCard(new SettingRow(_theme, L.T("Measure DPI"),
             L.T("Slide the mouse a known distance next to a ruler. Useful to check the real DPI of each level."),
@@ -511,8 +649,7 @@ internal sealed class MainForm : Form
 
     // ---- Mouse configuration ----
 
-    private void BuildConfiguration(Stack page)
-    {
+    private void BuildConfiguration(Stack page) {
         var mice = CurrentDevices();
         var primaryId = _app.Devices.PrimaryMouse(_app.Settings.PrimaryMouseId)?.Id;
         var mouse = mice.FirstOrDefault(m => m.Id == primaryId) ?? mice.FirstOrDefault();
@@ -521,19 +658,16 @@ internal sealed class MainForm : Form
 
         // Aviso de batería baja: umbral general o propio de cada dispositivo.
         var devices = _app.Devices.Mice;
-        if (devices.Count > 0)
-        {
+        if (devices.Count > 0) {
             var s = _app.Settings;
             var alerts = NewCard(new TextBlock(L.T("Low battery alert per device"), Theme.Semibold(11f), _theme.Text, _theme.Card));
             int[] levels = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50];
-            foreach (var device in devices)
-            {
+            foreach (var device in devices) {
                 var id = device.Id;
                 var options = new List<string> { L.T("General ({0} %)", s.LowBatteryThreshold) };
                 options.AddRange(levels.Select(l => $"{l} %"));
                 var selected = s.LowBatteryThresholdOverrides.TryGetValue(id, out var own) ? Math.Max(0, Array.IndexOf(levels, own) + 1) : 0;
-                var combo = MakeCombo(options, selected, 160, i => Change(() =>
-                {
+                var combo = MakeCombo(options, selected, 160, i => Change(() => {
                     if (i == 0) s.LowBatteryThresholdOverrides.Remove(id);
                     else s.LowBatteryThresholdOverrides[id] = levels[i - 1];
                 }));
@@ -546,8 +680,7 @@ internal sealed class MainForm : Form
         }
 
         var card = NewCard(new TextBlock(L.T("Mouse settings (hardware)"), Theme.Semibold(11f), _theme.Text, _theme.Card));
-        foreach (var (title, measure) in new (string, Action?)[]
-                 {
+        foreach (var (title, measure) in new (string, Action?)[] {
                      (L.T("DPI levels"), new Action(_app.ShowDpiWindow)),
                      (L.T("Polling rate"), new Action(_app.ShowPollingWindow)),
                      (L.T("Lift-off distance (LOD)"), null),
@@ -559,8 +692,7 @@ internal sealed class MainForm : Form
                      (L.T("Profiles"), null),
                      (L.T("RGB lighting"), null),
                      (L.T("Sleep timer"), null),
-                 })
-        {
+                 }) {
             Control control = measure is not null
                 ? MakeButton(L.T("Measure"), measure, back: _theme.Card)
                 : MakeLink(L.T("Help enable it"), CaptureProtocolUrl, _theme.Card);
@@ -576,8 +708,7 @@ internal sealed class MainForm : Form
 
     // ---- Preferences ----
 
-    private void BuildPreferences(Stack page)
-    {
+    private void BuildPreferences(Stack page) {
         var s = _app.Settings;
         page.Controls.Add(Header(L.T("Preferences"), L.T("Changes are saved automatically.")));
 
@@ -588,16 +719,15 @@ internal sealed class MainForm : Form
             i => Change(() => s.RefreshSeconds = AppSettings.RefreshOptions[i]));
         var launchLanguage = s.Language;
         var restartRow = new SettingRow(_theme, L.T("Restart Cheddar to apply the new language."), null,
-            MakeButton(L.T("Restart Cheddar"), Program.Restart, primary: true)) { Visible = false };
+            MakeButton(L.T("Restart Cheddar"), Program.Restart, primary: true))
+        { Visible = false };
         var language = MakeCombo(L.Languages.Select(l => L.LanguageName(l.Code)),
-            Math.Max(0, Array.FindIndex(L.Languages, l => l.Code == s.Language)), 200, i => Change(() =>
-            {
+            Math.Max(0, Array.FindIndex(L.Languages, l => l.Code == s.Language)), 200, i => Change(() => {
                 s.Language = L.Languages[i].Code;
                 restartRow.Visible = s.Language != launchLanguage;
                 restartRow.Parent?.PerformLayout();
             }));
-        var startup = MakeToggle(SafeStartupEnabled(), v =>
-        {
+        var startup = MakeToggle(SafeStartupEnabled(), v => {
             try { StartupRegistration.Set(v); }
             catch (Exception e) { MessageBox.Show(e.Message, "Cheddar", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
         });
@@ -616,8 +746,7 @@ internal sealed class MainForm : Form
             i => Change(() => s.PrimaryMouseId = primaryItems[i].Id));
         var onClose = MakeCombo([L.T("Keep running in the tray"), L.T("Minimize to the taskbar"), L.T("Exit Cheddar")],
             s.CloseToTaskbar ? 1 : s.CloseToTray ? 0 : 2, 220,
-            i => Change(() =>
-            {
+            i => Change(() => {
                 s.CloseToTaskbar = i == 1;
                 s.CloseToTray = i != 2;
             }));
@@ -653,8 +782,7 @@ internal sealed class MainForm : Form
 
         // Low battery
         page.Controls.Add(SectionTitle(L.T("Low battery")));
-        var threshold = new NumericUpDown
-        {
+        var threshold = new NumericUpDown {
             Minimum = 5,
             Maximum = 50,
             Increment = 5,
@@ -688,8 +816,7 @@ internal sealed class MainForm : Form
             _updateRow));
     }
 
-    private static bool SafeStartupEnabled()
-    {
+    private static bool SafeStartupEnabled() {
         try { return StartupRegistration.IsEnabled; }
         catch { return false; }
     }
@@ -699,19 +826,16 @@ internal sealed class MainForm : Form
             ? L.T("Last checked: {0}", t.ToString("g", System.Globalization.CultureInfo.CurrentCulture))
             : L.T("Not checked yet");
 
-    private void Change(Action apply)
-    {
+    private void Change(Action apply) {
         apply();
         _app.SettingsChanged();
     }
 
     // ---- About ----
 
-    private void BuildAbout(Stack page)
-    {
+    private void BuildAbout(Stack page) {
         page.Controls.Add(Header(L.T("About"), null));
-        var logo = new PictureBox
-        {
+        var logo = new PictureBox {
             Image = CheddarArt.Render(this.S(88)),
             SizeMode = PictureBoxSizeMode.Zoom,
             Height = this.S(88),
@@ -723,9 +847,9 @@ internal sealed class MainForm : Form
             logo,
             new TextBlock("Cheddar", Theme.Semibold(18f), _theme.Text, _theme.Card) { TextAlign = ContentAlignment.MiddleCenter },
             new TextBlock(L.T("Version {0} (beta) · {1} · {2}", UpdateChecker.CurrentVersion, kind, arch), Theme.Ui(9.5f), _theme.Muted, _theme.Card)
-                { TextAlign = ContentAlignment.MiddleCenter },
+            { TextAlign = ContentAlignment.MiddleCenter },
             new TextBlock(L.T("Your gaming mouse's battery, always in sight. Free and open source."), Theme.Ui(10f), _theme.Text, _theme.Card)
-                { TextAlign = ContentAlignment.MiddleCenter }));
+            { TextAlign = ContentAlignment.MiddleCenter }));
 
         page.Controls.Add(NewCard(
             new SettingRow(_theme, L.T("GitHub repository"), L.T("Source code, releases and documentation."),

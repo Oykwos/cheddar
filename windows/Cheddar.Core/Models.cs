@@ -94,7 +94,11 @@ public sealed record StandardBatteryCaps(bool Feature, byte ReportId, int UsageP
 /// <param name="DeviceName">Nombre del mouse si el protocolo lo informa.</param>
 /// <param name="Verified">El modelo leído está verificado en hardware real aunque el driver sea
 /// experimental (p. ej. Attack Shark X8 Plus, confirmado por la comunidad en el issue #1).</param>
-public sealed record BatteryReading(int Percent, bool? Charging = null, string? DeviceName = null, bool Verified = false);
+public sealed record BatteryReading(int Percent, bool? Charging = null, string? DeviceName = null, bool Verified = false,
+    IReadOnlyList<BatteryComponentReading>? Components = null);
+
+/// <summary>One independently reported battery within a device.</summary>
+public sealed record BatteryComponentReading(string Name, int Percent, bool? Charging = null);
 
 /// <summary>
 /// Una colección HID (top-level collection) enumerada por SetupAPI.
@@ -139,6 +143,7 @@ public sealed class MouseState
 {
     public int? Percent { get; set; }
     public bool? Charging { get; set; }
+    public IReadOnlyList<BatteryComponentReading> Components { get; set; } = [];
     public string? ModelName { get; set; }
     /// <summary>El modelo leído está verificado (ver <see cref="BatteryReading.Verified"/>).</summary>
     public bool Verified { get; set; }

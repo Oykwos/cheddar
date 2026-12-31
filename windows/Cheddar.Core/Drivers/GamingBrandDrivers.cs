@@ -1,4 +1,6 @@
 using Cheddar.Core.Hid;
+using static Cheddar.Core.Drivers.HyperXDriver;
+using static Cheddar.Core.Drivers.SteelSeriesDriver;
 
 namespace Cheddar.Core.Drivers;
 
@@ -146,6 +148,71 @@ public sealed class HyperXDriver : IBatteryDriver
         return new BatteryReading(r[2], charging);
     }
 }
+
+/* public sealed class GloriousO3 : IBatteryDriver {
+    public string Id => "Glorious";
+    public string DisplayName => "Glorious";
+    public string Brand => "Glorious";
+    public DriverStatus Status => DriverStatus.Experimental;
+
+    public enum Model {
+        WirelessO3
+    }
+
+    public static readonly Dictionary<int, (string Name, Model Model)> Models = new() {
+        [0xA300] = ("Glorious Model O3 Wireless", Model.WirelessO3),
+    };
+
+    public bool Matches(HidDeviceInfo info) =>
+        info.VendorId == 0x3794 &&
+        Models.ContainsKey(info.ProductId) &&
+        info.UsagePage == 0xFF00 &&
+        info.Usage == 0x0001 &&
+        info.MaxFeatureReportSize >= 64;
+
+    public string? ModelName(HidDeviceInfo info) =>
+        Models.TryGetValue(info.ProductId, out var model) ? model.Name : null;
+
+    public BatteryReading? Read(HidDeviceInfo info) {
+        if (!Models.ContainsKey(info.ProductId)) return null;
+
+        using var channel = HidChannel.Open(info);
+        if (channel is null) return null;
+
+        // Report 03, address the mouse through the receiver (BB), request battery (82).
+        var request = new byte[64];
+        request[0] = 0x03;
+        request[1] = 0xBB;
+        request[2] = 0x82;
+
+        if (!channel.SetFeature(0x03, request)) return null;
+        Wait.Ms(100);
+
+        var reply = channel.GetFeature(0x03);
+        return reply is null ? null : ParseBattery(reply);
+    }
+
+    /// <summary>Parses the Model O3 battery feature-report reply.</summary>
+    public static BatteryReading? ParseBattery(byte[] reply) {
+        if (reply.Length < 12 ||
+            reply[0] != 0x03 || // Report ID
+            reply[2] != 0x82 || // Battery command
+            reply[3] < 8) { // Reply payload length
+            return null;
+        }
+
+        var percent = reply[9]; // Built-in mouse battery
+        if (percent > 100) return null;
+
+        bool? charging = reply[8] switch {
+            1 => true,
+            2 or 3 => false,
+            _ => null,
+        };
+
+        return new BatteryReading(percent, charging);
+    }
+} */
 
 /// <summary>Receptores Sinowealth: Glorious Model O/O-/D/D- Wireless (<c>0x258A</c>) y LAMZU Maya X (<c>0x373E</c>).</summary>
 public sealed class SinowealthDriver : IBatteryDriver

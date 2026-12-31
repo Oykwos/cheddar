@@ -17,6 +17,9 @@
   <data name="Experimental" xml:space="preserve"><value>Experimental</value></data>
   <data name="Verified" xml:space="preserve"><value>Verified</value></data>
   <data name="Last reading: {0}" xml:space="preserve"><value>Last reading: {0}</value></data>
+  <data name="Battery levels — Cheddar" xml:space="preserve"><value>Battery levels — Cheddar</value></data>
+  <data name="Connect a supported mouse or keyboard to see its battery." xml:space="preserve"><value>Connect a supported mouse or keyboard to see its battery.</value></data>
+  <data name="Pop out" xml:space="preserve"><value>Pop out</value></data>
   <data name="Refresh now" xml:space="preserve"><value>Refresh now</value></data>
   <data name="Measure DPI…" xml:space="preserve"><value>Measure DPI…</value></data>
   <data name="Measure polling rate…" xml:space="preserve"><value>Measure polling rate…</value></data>
@@ -120,7 +123,7 @@
   <data name="Measure" xml:space="preserve"><value>Measure</value></data>
   <data name="Measure what your mouse is really doing. They only measure: they don't change anything on the mouse." xml:space="preserve"><value>Measure what your mouse is really doing. They only measure: they don't change anything on the mouse.</value></data>
   <data name="Motion sync" xml:space="preserve"><value>Motion sync</value></data>
-  <data name="Mouse configuration" xml:space="preserve"><value>Device configuration</value></data>
+  <data name="Mouse configuration" xml:space="preserve"><value>Configuration</value></data>
   <data name="Mouse settings (hardware)" xml:space="preserve"><value>Mouse settings (hardware)</value></data>
   <data name="Move the mouse in circles for 3 seconds to estimate how many reports per second it sends (125, 500, 1000 Hz…)." xml:space="preserve"><value>Move the mouse in circles for 3 seconds to estimate how many reports per second it sends (125, 500, 1000 Hz…).</value></data>
   <data name="No protocol for this model" xml:space="preserve"><value>No protocol for this model</value></data>

@@ -44,6 +44,7 @@ public static class DriverRegistry
         new RazerDriver(),
         new SteelSeriesDriver(),
         new HyperXDriver(),
+        new GloriousO3Driver(),
         SinowealthDriver.Glorious,
         SinowealthDriver.LamzuMayaX,
         new NinjutsoDriver(),

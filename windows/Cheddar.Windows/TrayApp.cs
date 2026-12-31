@@ -32,6 +32,9 @@ public sealed class TrayApp : ApplicationContext
     private TaskbarWidget? _widget;
     private bool _iconHidden;
     private volatile bool _firstReadDone;
+    private string? _lastTrayIconKey;
+    private string? _lastTrayTooltip;
+    private string? _lastBadgeKey;
 
     private MainForm? _main;
     private MeasureDpiForm? _dpiForm;
@@ -209,34 +212,58 @@ public sealed class TrayApp : ApplicationContext
     /// <summary>Umbral de batería baja del dispositivo que se muestra en el ícono, el botón y el widget.</summary>
     private int PrimaryThreshold() => _settings.ThresholdFor(_devices.PrimaryMouse(_settings.PrimaryMouseId)?.Id);
 
-    private void RenderIcon()
-    {
+    private void RenderIcon() {
         var (percent, charging, stale) = PrimaryReading();
-        var icon = TrayIconRenderer.Render(percent, PrimaryThreshold(), _settings.ShowPercentInIcon,
-            stale, TrayIconRenderer.IsTaskbarDark(), TrayIconRenderer.TrayIconSize());
-        _tray.Icon = icon;
-        _currentIcon?.Dispose();
-        _currentIcon = icon;
-        _tray.Text = Truncate(Tooltip(), 127);
+        var threshold = PrimaryThreshold();
+        var size = TrayIconRenderer.TrayIconSize();
+        var dark = TrayIconRenderer.IsTaskbarDark();
+
+        var iconKey = $"{percent}|{threshold}|{_settings.ShowPercentInIcon}|{stale}|{dark}|{size}";
+        if (_lastTrayIconKey != iconKey)
+        {
+            var icon = TrayIconRenderer.Render(percent, threshold, _settings.ShowPercentInIcon,
+                stale, dark, size);
+
+            _tray.Icon = icon;
+            _currentIcon?.Dispose();
+            _currentIcon = icon;
+            _lastTrayIconKey = iconKey;
+        }
+
+        var tooltip = Truncate(Tooltip(), 127);
+        if (_lastTrayTooltip != tooltip)
+        {
+            _tray.Text = tooltip;
+            _lastTrayTooltip = tooltip;
+        }
+
         ApplyTaskbarButton();
-        _widget?.SetState(percent, charging, PrimaryThreshold(), (WidgetPosition)_settings.TaskbarWidgetPosition);
+        _widget?.SetState(percent, charging, threshold, (WidgetPosition)_settings.TaskbarWidgetPosition);
     }
 
     /// <summary>Progress bar and badge on the main window's taskbar button (called again on TaskbarButtonCreated).</summary>
-    internal void ApplyTaskbarButton()
-    {
+    internal void ApplyTaskbarButton(bool force = false) {
         if (_main is null || _main.IsDisposed || !_main.IsHandleCreated) return;
         var (percent, _, _) = PrimaryReading();
-        _badgeIcon?.Dispose();
-        _badgeIcon = null;
         if (!_settings.ShowOnTaskbarButton || percent is null)
         {
-            TaskbarButton.Clear(_main.Handle);
+            if (_lastBadgeKey is not null) TaskbarButton.Clear(_main.Handle);
+            _lastBadgeKey = null;
+            _badgeIcon?.Dispose();
+            _badgeIcon = null;
             return;
         }
+
         var threshold = PrimaryThreshold();
-        _badgeIcon = TrayIconRenderer.RenderBadge(percent.Value, threshold, TrayIconRenderer.TrayIconSize());
-        TaskbarButton.Apply(_main.Handle, percent, threshold, _badgeIcon, L.T("Battery: {0} %", percent.Value));
+        var size = TrayIconRenderer.TrayIconSize();
+        var key = $"{percent.Value}|{threshold}|{size}";
+        if (!force && string.Equals(key, _lastBadgeKey, StringComparison.Ordinal)) return;
+
+        _badgeIcon?.Dispose();
+        _badgeIcon = TrayIconRenderer.RenderBadge(percent.Value, threshold, size);
+        TaskbarButton.Apply(_main.Handle, percent, threshold, _badgeIcon,
+            L.T("Battery: {0} %", percent.Value));
+        _lastBadgeKey = key;
     }
 
     private void ApplyWidget()
@@ -310,12 +337,14 @@ public sealed class TrayApp : ApplicationContext
     {
         var mice = _devices.Mice;
         if (mice.Count == 0) return L.T("Cheddar · no supported device found");
-        var lines = mice.Select(m =>
+        var lines = mice.SelectMany(m =>
         {
             var s = _devices.State(m.Id);
+            if (s?.Components is { Count: > 1 } components)
+                return components.Select(c => $"{m.DisplayName(s)} · {c.Name}: {c.Percent}%{(c.Charging == true ? " ⚡" : "")}");
             var pct = s?.Percent is { } p ? $"{p} %" : "--";
             var charging = s?.Charging == true ? " ⚡" : "";
-            return $"{m.DisplayName(s)}: {pct}{charging}";
+            return [$"{m.DisplayName(s)}: {pct}{charging}"];
         });
         return "Cheddar\n" + string.Join("\n", lines);
     }

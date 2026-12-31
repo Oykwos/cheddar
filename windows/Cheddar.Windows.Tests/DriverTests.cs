@@ -210,6 +210,59 @@ public class DriverParserTests
     }
 
     [Fact]
+    public void GloriousO3ParsesBothBatteryComponents()
+    {
+        byte[] reply = [0x03, 0xBB, 0x82, 0x08, 0x02, 41, 0, 0, 1, 78, 0x10, 0x0A];
+
+        var reading = GloriousO3Driver.ParseBattery(reply);
+
+        Assert.NotNull(reading);
+        Assert.Equal(78, reading!.Percent);
+        Assert.True(reading.Charging);
+        Assert.Collection(reading.Components!,
+            builtIn =>
+            {
+                Assert.Equal("Built-in battery", builtIn.Name);
+                Assert.Equal(78, builtIn.Percent);
+                Assert.True(builtIn.Charging);
+            },
+            pack =>
+            {
+                Assert.Equal("InfinitePlay pack", pack.Name);
+                Assert.Equal(41, pack.Percent);
+                Assert.False(pack.Charging);
+            });
+        Assert.Null(GloriousO3Driver.ParseBattery([0x03, 0xBB, 0x81, 0x08]));
+        Assert.Null(GloriousO3Driver.ParseBattery([0x03, 0xBB, 0x82, 0x08, 0x02, 0xFF, 0, 0, 1, 78, 0, 0]));
+    }
+
+    [Fact]
+    public void GloriousO3ParsesDockBatteryFromReceiverReply()
+    {
+        var dock = GloriousO3Driver.ParseDockBattery([0x03, 0xAA, 0xE2, 0x05, 0x01, 67, 0x0F, 0xA0, 0]);
+
+        Assert.NotNull(dock);
+        Assert.Equal("Dock battery", dock!.Name);
+        Assert.Equal(67, dock.Percent);
+        Assert.True(dock.Charging);
+        Assert.Null(GloriousO3Driver.ParseDockBattery([0x03, 0xAA, 0xE2, 0x04, 0, 0, 0, 0]));
+        Assert.Null(GloriousO3Driver.ParseDockBattery([0x03, 0xBB, 0xE2, 0x04, 1, 67, 0, 0]));
+    }
+
+    [Fact]
+    public void GloriousO3MatchesItsReceiverFeatureCollection()
+    {
+        var driver = new GloriousO3Driver();
+        var receiver = Info(0x3794, 0xA300, 0xFF00, 0x0001, feature: 64);
+
+        Assert.True(driver.Matches(receiver));
+        Assert.False(driver.Matches(receiver with { MaxFeatureReportSize = 63 }));
+        Assert.False(driver.Matches(receiver with { Usage = 0x0002 }));
+        Assert.Equal("glorious-o3", DriverRegistry.DriverFor(receiver, includeExperimental: true)?.Id);
+        Assert.Null(DriverRegistry.DriverFor(receiver, includeExperimental: false));
+    }
+
+    [Fact]
     public void Compx()
     {
         var request = CompxDriver.MakeRequest(0x04);
