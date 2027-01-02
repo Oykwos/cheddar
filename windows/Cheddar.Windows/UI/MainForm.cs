@@ -122,7 +122,13 @@ internal sealed class MainForm : Form {
 
     protected override void OnShown(EventArgs e) {
         base.OnShown(e);
-        BeginInvoke((Action)(() => _app.ApplyTaskbarButton(true)));
+
+        BeginInvoke((Action)(() => {
+            _app.ApplyTaskbarButton(true);
+
+            if (_app.Settings.OpenBatteryPopupOnStartup)
+                ShowBatteryPopup();
+        }));
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e) {
@@ -614,16 +620,35 @@ internal sealed class MainForm : Form {
     }
 
     private void ShowBatteryPopup() {
-        if (_batteryPopup is null || _batteryPopup.IsDisposed) {
-            var popup = new BatteryPopupForm(_theme, id => _app.Settings.ThresholdFor(id));
-            popup.FormClosed += (_, _) => {
-                if (ReferenceEquals(_batteryPopup, popup)) _batteryPopup = null;
-            };
-            _batteryPopup = popup;
+        if (_batteryPopup is { IsDisposed: false, Visible: true }) {
+            _batteryPopup.Hide();
+            return;
         }
+
+        if (_batteryPopup is null || _batteryPopup.IsDisposed) {
+            var popup = new BatteryPopupForm(
+                _theme,
+                id => _app.Settings.ThresholdFor(id),
+                () => {
+                    Show();
+
+                    if (WindowState == FormWindowState.Minimized)
+                        WindowState = FormWindowState.Normal;
+
+                    Activate();
+                });
+            _batteryPopup = popup;
+
+        }
+
         _batteryPopup.UpdateDevices(CurrentDevices());
         _batteryPopup.Show();
-        if (_batteryPopup.WindowState == FormWindowState.Minimized) _batteryPopup.WindowState = FormWindowState.Normal;
+
+        if (_batteryPopup.WindowState == FormWindowState.Minimized)
+            _batteryPopup.WindowState = FormWindowState.Normal;
+
+        _batteryPopup.UpdateDevices(CurrentDevices());
+        _batteryPopup.Refresh();
         _batteryPopup.Activate();
     }
 
@@ -736,6 +761,8 @@ internal sealed class MainForm : Form {
             new SettingRow(_theme, L.T("Language"), null, language),
             restartRow,
             new SettingRow(_theme, L.T("Start Cheddar when Windows starts"), L.T("It starts in the tray, without opening this window."), startup),
+            new SettingRow(_theme, L.T("Open battery pop-out on startup"), L.T("Automatically show the battery pop-out when Cheddar starts."), 
+                MakeToggle(s.OpenBatteryPopupOnStartup, v => Change(() => s.OpenBatteryPopupOnStartup = v))),
             new SettingRow(_theme, L.T("Show the startup animation"), null, MakeToggle(s.ShowSplash, v => Change(() => s.ShowSplash = v)))));
 
         // Window and tray icon

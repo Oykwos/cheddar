@@ -1,4 +1,6 @@
+
 using System.Runtime.InteropServices;
+using System.Drawing.Drawing2D;
 
 namespace Cheddar.Windows.UI;
 
@@ -9,21 +11,15 @@ internal sealed class BatteryPopupForm : Form {
     private const int WM_NCLBUTTONDOWN = 0x00A1;
     private const int HTCAPTION = 2;
 
-    [DllImport("user32.dll")]
-    private static extern bool ReleaseCapture();
+    private readonly NavButton _mainPage;
+    private readonly Func<string, int> _threshold;
+    private readonly Action _showMainPage;
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr SendMessage(
-        IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
-
-    private sealed class BufferedPanel : Panel {
-        public BufferedPanel() {
-            DoubleBuffered = true;
-            SetStyle(ControlStyles.AllPaintingInWmPaint |
-                     ControlStyles.OptimizedDoubleBuffer |
-                     ControlStyles.ResizeRedraw, true);
-        }
-    }
+    private readonly Panel _titleActions = new() {
+        Dock = DockStyle.Right,
+        Margin = Padding.Empty,
+        Padding = Padding.Empty,
+    };
 
     private readonly BufferedPanel _titleBar = new() {
         Dock = DockStyle.Top,
@@ -37,11 +33,10 @@ internal sealed class BatteryPopupForm : Form {
     };
 
     private readonly Button _close = new() {
-        Dock = DockStyle.Right,
-        Width = 44,
         Text = "×",
         FlatStyle = FlatStyle.Flat,
         TabStop = false,
+        Margin = Padding.Empty,
     };
 
     private readonly BufferedPanel _viewport = new() {
@@ -56,18 +51,49 @@ internal sealed class BatteryPopupForm : Form {
         Padding = new Padding(16),
     };
 
-    private readonly Func<string, int> _threshold;
-
     private Theme _theme;
     private IReadOnlyList<DeviceView> _devices = [];
     private bool _dpiLayoutPending;
     private bool _allowClose;
 
-    public BatteryPopupForm(Theme theme, Func<string, int> threshold) {
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SendMessage(
+        IntPtr hWnd,
+        int msg,
+        IntPtr wParam,
+        IntPtr lParam);
+
+    private sealed class BufferedPanel : Panel {
+        public BufferedPanel() {
+            DoubleBuffered = true;
+
+            SetStyle(
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw,
+                true);
+        }
+    }
+
+    public BatteryPopupForm(
+        Theme theme,
+        Func<string, int> threshold,
+        Action showMainPage) {
+        ArgumentNullException.ThrowIfNull(threshold);
+        ArgumentNullException.ThrowIfNull(showMainPage);
+
         _theme = theme;
         _threshold = threshold;
+        _showMainPage = showMainPage;
 
-        Text = L.T("Battery levels — Cheddar");
+        _mainPage = new NavButton(theme, Theme.GlyphHome, "Home") {
+            Margin = Padding.Empty,
+        };
+
         AutoScaleMode = AutoScaleMode.None;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = true;
@@ -76,16 +102,21 @@ internal sealed class BatteryPopupForm : Form {
         Padding = new Padding(2);
         DoubleBuffered = true;
 
-        SetStyle(ControlStyles.AllPaintingInWmPaint |
-                 ControlStyles.OptimizedDoubleBuffer |
-                 ControlStyles.ResizeRedraw, true);
+        SetStyle(
+            ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.ResizeRedraw,
+            true);
 
+        InitializeControls(theme);
+    }
+
+    private void InitializeControls(Theme theme) {
         _titleBar.BackColor = theme.Sidebar;
 
         _title.Text = L.T("Battery levels");
-        _title.Font = Theme.Semibold(11.5f);
+        _title.Font = Theme.Semibold(14);
         _title.ForeColor = theme.Text;
-        _title.Padding = new Padding(18, 0, 0, 0);
 
         _close.Font = Theme.Ui(17f);
         _close.ForeColor = theme.Muted;
@@ -95,8 +126,16 @@ internal sealed class BatteryPopupForm : Form {
         _close.FlatAppearance.MouseDownBackColor = theme.Selected;
         _close.Click += (_, _) => Hide();
 
+        _mainPage.ForeColor = theme.Text;
+        _mainPage.BackColor = theme.Sidebar;
+        _mainPage.FlatAppearance.BorderSize = 0;
+        _mainPage.Click += (_, _) => _showMainPage();
+
+        _titleActions.Controls.Add(_mainPage);
+        _titleActions.Controls.Add(_close);
+
         _titleBar.Controls.Add(_title);
-        _titleBar.Controls.Add(_close);
+        _titleBar.Controls.Add(_titleActions);
 
         _titleBar.MouseDown += BeginWindowDrag;
         _title.MouseDown += BeginWindowDrag;
@@ -109,9 +148,9 @@ internal sealed class BatteryPopupForm : Form {
         Controls.Add(_viewport);
         Controls.Add(_titleBar);
     }
-
     private void BeginWindowDrag(object? sender, MouseEventArgs e) {
-        if (e.Button != MouseButtons.Left) return;
+        if (e.Button != MouseButtons.Left || !IsHandleCreated)
+            return;
 
         ReleaseCapture();
 
@@ -130,14 +169,16 @@ internal sealed class BatteryPopupForm : Form {
         base.OnPaint(e);
 
         var g = e.Graphics;
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
 
         var rect = new RectangleF(
-            1, 1,
-            Math.Max(1, Width - 1),
-            Math.Max(1, Height - 3));
+            1,
+            1,
+            Math.Max(1, Width - 2),
+            Math.Max(1, Height - 2));
 
         using var path = Px.Rounded(rect, this.Sf(10));
+
         using var pen = new Pen(
             Color.FromArgb(_theme.Dark ? 105 : 90, Theme.Accent),
             this.Sf(1f));
@@ -149,30 +190,10 @@ internal sealed class BatteryPopupForm : Form {
         base.OnLoad(e);
 
         ApplyDpiMetrics();
-        ApplyWindowSize();
+        ApplyFixedWindowSize(centre: true);
 
         UpdateDevices(_devices, forceRebuild: true);
         LayoutCards();
-    }
-
-    private void ApplyWindowSize() {
-        var area = Screen.FromControl(this).WorkingArea;
-
-        var targetWidth = this.S(720);
-        var targetHeight = this.S(480);
-
-        var width = Math.Min(targetWidth, (int)(area.Width * 0.78f));
-        var height = Math.Min(targetHeight, (int)(area.Height * 0.78f));
-
-        var windowSize = new Size(width, height);
-
-        MinimumSize = windowSize;
-        MaximumSize = windowSize;
-        Size = windowSize;
-
-        Location = new Point(
-            area.Left + (area.Width - Width) / 2,
-            area.Top + (area.Height - Height) / 2);
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e) {
@@ -180,17 +201,72 @@ internal sealed class BatteryPopupForm : Form {
         QueueDpiLayout();
     }
 
-    protected override void WndProc(ref Message m) {
-        base.WndProc(ref m);
+    private void ApplyFixedWindowSize(bool centre = false) {
+        var area = Screen.FromControl(this).WorkingArea;
+
+        var width = Math.Min(
+            this.S(720),
+            (int)(area.Width * 0.78f));
+
+        var height = Math.Min(
+            this.S(480),
+            (int)(area.Height * 0.78f));
+
+        var size = new Size(width, height);
+
+        // Clear the previous DPI's constraints before applying the new size.
+        MinimumSize = Size.Empty;
+        MaximumSize = Size.Empty;
+
+        Size = size;
+
+        // Lock the form to its new DPI-scaled size.
+        MinimumSize = size;
+        MaximumSize = size;
+
+        if (!centre)
+            return;
+
+        Location = new Point(
+            area.Left + (area.Width - Width) / 2,
+            area.Top + (area.Height - Height) / 2);
     }
 
     private void ApplyDpiMetrics() {
-        if (IsDisposed || Disposing || !IsHandleCreated) return;
+        if (IsDisposed || Disposing || !IsHandleCreated)
+            return;
 
         Padding = new Padding(this.S(2));
 
-        _titleBar.Height = this.S((int)Math.Round(52 * PopupContentScale));
-        _close.Width = this.S((int)Math.Round(44 * PopupContentScale));
+        _titleBar.Height = this.S(52);
+
+        int homeWidth = this.S(140);
+        int closeWidth = this.S(44);
+        int barHeight = _titleBar.Height;
+
+        int buttonHeight = this.S(
+            (int)Math.Round(44 * PopupContentScale));
+
+        int buttonTop = (barHeight - buttonHeight) / 2;
+
+        _titleActions.Size = new Size(
+            homeWidth + closeWidth,
+            barHeight);
+
+        _mainPage.Bounds = new Rectangle(
+            0,
+            buttonTop,
+            homeWidth,
+            buttonHeight);
+
+        _close.Bounds = new Rectangle(
+            homeWidth,
+            buttonTop,
+            closeWidth,
+            buttonHeight);
+
+        _titleActions.PerformLayout();
+        _titleBar.PerformLayout();
 
         _title.Padding = new Padding(
             this.S((int)Math.Round(18 * PopupContentScale)),
@@ -214,10 +290,11 @@ internal sealed class BatteryPopupForm : Form {
             BeginInvoke((Action)(() => {
                 _dpiLayoutPending = false;
 
-                if (IsDisposed || Disposing) return;
+                if (IsDisposed || Disposing)
+                    return;
 
                 ApplyDpiMetrics();
-                ApplyWindowSize();
+                ApplyFixedWindowSize();
                 LayoutCards();
 
                 Invalidate(true);
@@ -228,7 +305,8 @@ internal sealed class BatteryPopupForm : Form {
     }
 
     public void ApplyTheme(Theme theme) {
-        if (theme == _theme) return;
+        if (theme == _theme)
+            return;
 
         _theme = theme;
 
@@ -241,10 +319,14 @@ internal sealed class BatteryPopupForm : Form {
         _close.FlatAppearance.MouseOverBackColor = theme.Hover;
         _close.FlatAppearance.MouseDownBackColor = theme.Selected;
 
+        _mainPage.ForeColor = theme.Text;
+        _mainPage.BackColor = theme.Sidebar;
+
         _viewport.BackColor = theme.Background;
         _list.BackColor = theme.Background;
 
         UpdateDevices(_devices, forceRebuild: true);
+
         Invalidate(true);
     }
 
@@ -255,10 +337,11 @@ internal sealed class BatteryPopupForm : Form {
     private void UpdateDevices(
         IReadOnlyList<DeviceView> devices,
         bool forceRebuild) {
-
         _devices = devices ?? [];
 
-        var existing = _list.Controls.OfType<DeviceCard>().ToArray();
+        var existing = _list.Controls
+            .OfType<DeviceCard>()
+            .ToArray();
 
         var sameDevices = _devices.Count == 0
             ? _list.Controls.Count == 1 && _list.Controls[0] is Label
@@ -328,10 +411,17 @@ internal sealed class BatteryPopupForm : Form {
             Math.Max(1, viewportWidth - sideMargin * 2));
 
         var contentHeight = Math.Max(1, _list.HeightFor(contentWidth));
-        var left = Math.Max(0, (viewportWidth - contentWidth) / 2);
+
+        var left = Math.Max(
+            0,
+            (viewportWidth - contentWidth) / 2);
 
         _list.Bounds = new Rectangle(
-            left, 0, contentWidth, contentHeight);
+            left,
+            0,
+            contentWidth,
+            contentHeight);
+
     }
 
     public void CloseForExit() {

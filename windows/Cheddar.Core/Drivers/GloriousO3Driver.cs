@@ -52,7 +52,8 @@ public sealed class GloriousO3Driver : IBatteryDriver
             : reading with { Components = reading.Components!.Append(dockBattery).ToArray() };
     }
 
-    /// <summary>Parses the built-in and swappable-pack battery levels from the O3 reply.</summary>
+    /// <summary>Parses the built-in and swappable-pack 
+    /// from the O3 reply.</summary>
     public static BatteryReading? ParseBattery(byte[] reply)
     {
         if (reply.Length < 12 ||

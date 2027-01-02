@@ -286,7 +286,6 @@ internal sealed class NavButton : Button {
         FlatStyle = FlatStyle.Flat;
         FlatAppearance.BorderSize = 0;
         UseVisualStyleBackColor = false;
-        Font = Theme.Semibold(10f);
         UpdateDpiMetrics();
         Cursor = Cursors.Hand;
         TabStop = true;

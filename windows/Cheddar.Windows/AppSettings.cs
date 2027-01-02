@@ -47,6 +47,10 @@ public sealed class AppSettings
     /// <summary>The "pin the tray icon" notification was already shown once.</summary>
     public bool PinGuideNotified { get; set; }
 
+    public bool ShowWindowOnStartup { get; set; }
+
+    public bool OpenBatteryPopupOnStartup { get; set; }
+
     public static readonly int[] RefreshOptions = [30, 60, 120, 300];
 
     private static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Cheddar");
@@ -95,10 +99,15 @@ public static class StartupRegistration
         }
     }
 
-    public static void Set(bool enabled)
-    {
+    public static void Set(bool enabled, bool showWindow = false) {
         using var key = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (enabled && Environment.ProcessPath is { } path) key.SetValue(ValueName, $"\"{path}\" {Program.BackgroundArgument}");
-        else key.DeleteValue(ValueName, false);
+
+        if (enabled && Environment.ProcessPath is { } path) {
+            var argument = showWindow ? "" : Program.BackgroundArgument;
+            key.SetValue(ValueName, $"\"{path}\" {argument}".Trim());
+        } else {
+            key.DeleteValue(ValueName, false);
+        }
     }
 }
+

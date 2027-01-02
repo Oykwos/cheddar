@@ -17,7 +17,8 @@
   <data name="Experimental" xml:space="preserve"><value>Experimental</value></data>
   <data name="Verified" xml:space="preserve"><value>Verified</value></data>
   <data name="Last reading: {0}" xml:space="preserve"><value>Last reading: {0}</value></data>
-  <data name="Battery levels — Cheddar" xml:space="preserve"><value>Battery levels — Cheddar</value></data>
+  <data name="
+        — Cheddar" xml:space="preserve"><value>Battery levels — Cheddar</value></data>
   <data name="Connect a supported mouse or keyboard to see its battery." xml:space="preserve"><value>Connect a supported mouse or keyboard to see its battery.</value></data>
   <data name="Pop out" xml:space="preserve"><value>Pop out</value></data>
   <data name="Refresh now" xml:space="preserve"><value>Refresh now</value></data>

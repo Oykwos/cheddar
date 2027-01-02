@@ -17,7 +17,8 @@
   <data name="Experimental" xml:space="preserve"><value>实验性</value></data>
   <data name="Verified" xml:space="preserve"><value>已验证</value></data>
   <data name="Last reading: {0}" xml:space="preserve"><value>上次读数：{0}</value></data>
-  <data name="Battery levels — Cheddar" xml:space="preserve"><value>电池电量 — Cheddar</value></data>
+  <data name="
+        — Cheddar" xml:space="preserve"><value>电池电量 — Cheddar</value></data>
   <data name="Connect a supported mouse or keyboard to see its battery." xml:space="preserve"><value>连接支持的鼠标或键盘以查看电量。</value></data>
   <data name="Pop out" xml:space="preserve"><value>弹出窗口</value></data>
   <data name="Refresh now" xml:space="preserve"><value>立即刷新</value></data>

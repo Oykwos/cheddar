@@ -85,6 +85,7 @@ internal sealed class Theme {
     public const string GlyphCharging = "";
     public const string GlyphHeart = "";
     public const string GlyphGift = "";
+    public const string GlyphHome = "\uE80F";
 }
 
 /// <summary>Desktop Window Manager tweaks: dark title bar and the Windows 11 Mica backdrop.</summary>
