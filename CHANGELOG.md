@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 [Semantic Versioning](https://semver.org/). Release notes on GitHub are built from this file
 (`scripts/release-notes.sh`), with a Spanish summary from `docs/release-notes/<version>.es.md`.
 
+[Fork 1.1]
+
+UI fixes and added a Home button on the Pop Out Window
+
+## [Fork 1.0]
+
+I've added support for the Glorious Model O3 Wireless Mouse, including a pop-out view. Since the mouse has three separate battery indicators for different purposes, I've also added all three to the view.
+
 ## [Unreleased]
 
 ### Added
